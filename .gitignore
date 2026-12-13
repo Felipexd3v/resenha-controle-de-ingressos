@@ -1,0 +1,5 @@
+*
+!.gitignore
+!index.html
+!build.mjs
+!worker.js

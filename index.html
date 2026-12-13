@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101114">
+<meta name="referrer" content="no-referrer">
+<title>Lista Resenha · OK Produções</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;background:#101114;color:#fafafa;font:16px/1.4 system-ui,sans-serif;max-width:860px;padding:0 clamp(14px,4vw,32px) 40px}
+header{padding:32px 0 12px;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase}
+b{background:#ee3446;color:white;font-size:17px;letter-spacing:-1px;font-style:italic;padding:3px 7px;border-radius:6px;margin-right:5px}
+h1{font-size:clamp(30px,7vw,42px);letter-spacing:-1.4px;line-height:1.15;margin:20px 0 0;text-transform:none}
+body:has(form:not([hidden])){max-width:460px;padding-top:13vh}
+input,button{display:block;width:100%;min-width:0;border:1px solid #41434b;background:#1c1e24;border-radius:12px;font:inherit;color:inherit;padding:14px 12px;min-height:52px}
+input:focus{outline:2px solid #ff5562;outline-offset:1px}
+input::placeholder{color:#b7b9c2}
+button{background:#cc2036;border:0;font-weight:700;margin-top:14px;cursor:pointer}
+form{padding-top:16px}
+#erro,strong{color:#ff727e}
+section{position:sticky;top:0;background:#101114;padding:10px 0;border-bottom:1px solid #393b42}
+output{display:block;color:#c5c6ce;font-size:14px;margin:14px 0 2px}
+article,.labels{display:grid;grid-template-columns:56px minmax(0,1fr);gap:3px 12px;align-items:center}
+article{padding:16px 0;border-bottom:1px solid #2a2c32;overflow-wrap:anywhere}
+strong{grid-row:span 2;background:#301c23;font-variant-numeric:tabular-nums;border-radius:8px;text-align:center;padding:7px 0}
+span{font-weight:600}
+small{font-size:16px;color:#c4c6ce;font-variant-numeric:tabular-nums}
+.labels{display:none}
+@media(min-width:650px){
+article,.labels{grid-template-columns:90px 1fr 185px;gap:18px}
+.labels{display:grid;margin-top:18px;color:#a9abb5;font-size:13px}
+strong{grid-row:auto;width:60px}
+}
+</style>
+<header><b>OK</b> Produções<h1>Lista Resenha</h1></header>
+<form>
+<input type="password" aria-label="Senha da portaria" placeholder="Senha da portaria" autocomplete="off" required>
+<button>Entrar</button><p id="erro" role="alert"></p>
+</form>
+<main hidden>
+<section>
+<input type="search" placeholder="Nome, ingresso ou documento" aria-label="Nome, ingresso ou documento" autocomplete="off" spellcheck="false">
+<output aria-live="polite"></output>
+<div class="labels"><span>Ingresso</span><span>Nome</span><span>Documento</span></div>
+</section>
+<div id="lista"></div>
+</main>
+<script>
+const form=document.querySelector('form'), pass=form.querySelector('input')
+const main=document.querySelector('main'), search=main.querySelector('input')
+const encoder=new TextEncoder()
+const normalize=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ')
+const digits=s=>s.replace(/\D/g,'')
+function show(data){
+ const items=data.map(([id,name,doc])=>{
+  const row=document.createElement('article')
+  for(const [tag,value] of [['strong',id],['span',name],['small',doc||'—']]){
+   const cell=document.createElement(tag)
+   cell.textContent=value
+   row.append(cell)
+  }
+  return {row,id,name:normalize(name),doc:digits(doc)}
+ })
+ search.oninput=()=>{
+  const q=normalize(search.value)
+  const num=/^[\d\s.\/–—-]+$/.test(q)?digits(q):''
+  const results=items.filter(item=>item.name.includes(q)||(num&&(num.length<=3?item.id.includes(num):item.doc.includes(num))))
+  document.querySelector('output').textContent=results.length===1?'1 resultado':results.length+' resultados'
+  document.querySelector('#lista').replaceChildren(...results.map(item=>item.row))
+ }
+ form.hidden=true
+ main.hidden=false
+ search.oninput()
+}
+form.onsubmit=async event=>{
+ event.preventDefault()
+ const btn=form.querySelector('button'),error=document.querySelector('#erro')
+ btn.disabled=true
+ error.textContent=''
+ try{
+  const value=pass.value.trim()
+  const encoded='PAYLOAD'
+  const blob=encoded.length>100?encoded:await fetch('/lista',{method:'POST',body:value,cache:'no-store'}).then(r=>r.ok?r.text():Promise.reject(Error('denied')))
+  const bytes=Uint8Array.from(atob(blob),c=>c.charCodeAt(0))
+  const base=await crypto.subtle.importKey('raw',encoder.encode(value),'PBKDF2',false,['deriveKey'])
+  const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes.slice(0,16),iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['decrypt'])
+  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(16,28)},key,bytes.slice(28))
+  show(JSON.parse(new TextDecoder().decode(plain)))
+ }catch(e){
+  error.textContent=e.name==='OperationError'||e.message==='denied'?'Senha incorreta.':'Falha ao abrir a lista. Verifique a conexão e o navegador.'
+ }finally{pass.value='';btn.disabled=false}
+}
+addEventListener('pagehide',()=>{
+ main.hidden=true
+ form.hidden=false
+ search.value=pass.value=''
+ search.oninput=null
+ document.querySelector('#lista').replaceChildren()
+})
+</script>
+</html>
