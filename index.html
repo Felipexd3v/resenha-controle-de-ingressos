@@ -20,14 +20,31 @@ form{padding-top:16px}
 #erro,strong{color:#ff727e}
 section{position:sticky;top:0;background:#101114;padding:10px 0;border-bottom:1px solid #393b42}
 output{display:block;color:#c5c6ce;font-size:14px;margin:14px 0 2px}
-article,.labels{display:grid;grid-template-columns:56px minmax(0,1fr);gap:3px 12px;align-items:center}
-article{padding:16px 0;border-bottom:1px solid #2a2c32;overflow-wrap:anywhere}
+.ticket,.labels{display:grid;grid-template-columns:56px minmax(0,1fr);gap:3px 12px;align-items:center}
+article{border-bottom:1px solid #2a2c32}
+.ticket{padding:16px 0;overflow-wrap:anywhere;text-align:left;background:none;margin:0;font-weight:400;scroll-margin-top:210px}
+.ticket:focus-visible{outline:2px solid #ff727e}
+.used strong{background:#282a30;color:#babcc5}
+.used .name{text-decoration:line-through;color:#b5b7c0}
+.used small{color:#a6a8b2}
+.used em{grid-column:2/-1;font-size:13px;font-style:normal;color:#b5b7c0}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));overflow-wrap:anywhere;text-align:center;color:#bcc0cb;font-size:13px;margin:0 0 8px}
+.stats span{display:block;color:#fafafa;font-size:19px;font-variant-numeric:tabular-nums}
+.stats div+div{border-left:1px solid #34353c}
+#aviso{color:#ff929a;font-size:14px}
+.panel{display:grid;grid-template-rows:0fr;transition:grid-template-rows .15s ease,visibility .15s;visibility:hidden}
+.panel.open{grid-template-rows:1fr;visibility:visible}
+.panel>div{min-height:0;overflow:hidden}
+.actions{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:0 0 12px;font-size:14px}
+.actions button{margin:0;width:auto;min-height:44px;padding:9px 12px;border-radius:9px}
+.used .actions button{background:#34363e}
+@media(prefers-reduced-motion:reduce){.panel{transition:none}}
 strong{grid-row:span 2;background:#301c23;font-variant-numeric:tabular-nums;border-radius:8px;text-align:center;padding:7px 0}
 span{font-weight:600}
 small{font-size:16px;color:#c4c6ce;font-variant-numeric:tabular-nums}
 .labels{display:none}
 @media(min-width:650px){
-article,.labels{grid-template-columns:90px 1fr 185px;gap:18px}
+.ticket,.labels{grid-template-columns:90px 1fr 185px;gap:4px 18px}
 .labels{display:grid;margin-top:18px;color:#a9abb5;font-size:13px}
 strong{grid-row:auto;width:60px}
 }
@@ -39,12 +56,26 @@ strong{grid-row:auto;width:60px}
 </form>
 <main hidden>
 <section>
+<div class="stats" aria-live="polite">
+<div><span id="total"></span>Total</div>
+<div><span id="confirmed"></span>Confirmadas</div>
+<div><span id="pending"></span>Pendentes</div>
+</div>
 <input type="search" placeholder="Nome, ingresso ou documento" aria-label="Nome, ingresso ou documento" autocomplete="off" spellcheck="false">
+<div id="aviso" role="alert"></div>
 <output aria-live="polite"></output>
 <div class="labels"><span>Ingresso</span><span>Nome</span><span>Documento</span></div>
 </section>
 <div id="lista"></div>
 </main>
+<template id="entry">
+<article>
+ <button class="ticket" aria-expanded="false">
+  <strong></strong><span class="name"></span><small></small><em hidden>Ingresso utilizado</em>
+ </button>
+ <div class="panel" inert><div><div class="actions"><div></div><button></button></div></div></div>
+</article>
+</template>
 <script>
 const form=document.querySelector('form'), pass=form.querySelector('input')
 const main=document.querySelector('main'), search=main.querySelector('input')
@@ -52,16 +83,98 @@ const encoder=new TextEncoder()
 const normalize=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/\s+/g,' ')
 const digits=s=>s.replace(/\D/g,'')
 function show(data){
- const items=data.map(([id,name,doc])=>{
-  const row=document.createElement('article')
-  for(const [tag,value] of [['strong',id],['span',name],['small',doc||'—']]){
-   const cell=document.createElement(tag)
-   cell.textContent=value
-   row.append(cell)
+ const prefix='resenha:checkin:v1:'
+ const warning=document.querySelector('#aviso')
+ const template=document.querySelector('#entry')
+ let expanded=null
+ function close(){
+  if(!expanded)return
+  expanded.ticket.setAttribute('aria-expanded','false')
+  expanded.panel.classList.remove('open')
+  expanded.panel.setAttribute('inert','')
+  expanded.action.disabled=true
+  expanded=null
+ }
+ function toggle(item){
+  const same=expanded===item
+  close()
+  if(same||!refresh())return
+  expanded=item
+  item.ticket.setAttribute('aria-expanded','true')
+  item.panel.classList.add('open')
+  item.panel.removeAttribute('inert')
+  item.action.disabled=false
+  // Keep the action reachable when opening a ticket at the bottom of the screen.
+  requestAnimationFrame(()=>{
+   if(expanded!==item)return
+   const bottom=item.ticket.getBoundingClientRect().bottom+item.panel.firstElementChild.scrollHeight
+   if(bottom>innerHeight)window.scrollBy(0,bottom-innerHeight)
+  })
+ }
+ function save(item){
+  if(expanded!==item)return
+  close()
+  item.ticket.focus({preventScroll:true})
+  try{
+   const key=prefix+item.id
+   // Never reverse an entry that changed in another tab during confirmation.
+   if((localStorage.getItem(key)==='1')===item.used){
+    if(item.used)localStorage.removeItem(key)
+    else localStorage.setItem(key,'1')
+   }
+   refresh()
+  }catch{
+   warning.textContent='Não foi possível salvar. Verifique o armazenamento do navegador.'
   }
-  return {row,id,name:normalize(name),doc:digits(doc)}
+ }
+ const items=data.map(([id,name,doc])=>{
+  const row=template.content.firstElementChild.cloneNode(true)
+  const ticket=row.querySelector('.ticket')
+  const panel=row.querySelector('.panel')
+  const action=panel.querySelector('button')
+  ticket.querySelector('strong').textContent=id
+  ticket.querySelector('.name').textContent=name
+  ticket.querySelector('small').textContent=doc||'—'
+  panel.id='entrada-'+id
+  ticket.setAttribute('aria-controls',panel.id)
+  action.disabled=true
+  const item={row,ticket,panel,action,id,name:normalize(name),doc:digits(doc)}
+  ticket.onclick=()=>toggle(item)
+  action.onclick=()=>save(item)
+  return item
  })
+ document.querySelector('#total').textContent=items.length
+ function refresh(){
+  let count=0
+  try{
+   for(const item of items){
+    const used=localStorage.getItem(prefix+item.id)==='1'
+    if(used)count++
+    if(used===item.used)continue
+    if(expanded===item)close()
+    item.used=used
+    item.row.classList.toggle('used',used)
+    item.ticket.querySelector('em').hidden=!used
+    item.panel.querySelector('.actions div').textContent=used?'Desfazer entrada?':'Confirmar entrada?'
+    item.action.textContent=used?'Desfazer check-in':'Confirmar check-in'
+   }
+  }catch{
+   warning.textContent='Armazenamento indisponível. Check-in bloqueado neste navegador.'
+   document.querySelector('#confirmed').textContent='—'
+   document.querySelector('#pending').textContent='—'
+   return false
+  }
+  warning.textContent=''
+  document.querySelector('#confirmed').textContent=count
+  document.querySelector('#pending').textContent=items.length-count
+  return true
+ }
+ window.onstorage=event=>{
+  if(event.key===null||event.key.startsWith(prefix))refresh()
+ }
+ refresh()
  search.oninput=()=>{
+  close()
   const q=normalize(search.value)
   const num=/^[\d\s.\/–—-]+$/.test(q)?digits(q):''
   const results=items.filter(item=>item.name.includes(q)||(num&&(num.length<=3?item.id.includes(num):item.doc.includes(num))))
@@ -94,6 +207,7 @@ addEventListener('pagehide',()=>{
  main.hidden=true
  form.hidden=false
  search.value=pass.value=''
+ window.onstorage=null
  search.oninput=null
  document.querySelector('#lista').replaceChildren()
 })
